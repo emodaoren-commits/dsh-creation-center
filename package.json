@@ -1,0 +1,68 @@
+{
+  "name": "@local/dsh-creation-center",
+  "version": "1.12.2",
+  "private": true,
+  "type": "module",
+  "description": "按项目选择图片、视频和音频模型，查看价格、规格与生成进度。DSH 创作中心（恶魔刀）。",
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-credentials": "0.3.0-rc.4",
+    "@deepseek-ai/schemastery": "~3.20.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "providers.js",
+    "pricing.js",
+    "maiyi-video-models.js",
+    "jobs.js",
+    "specs.js",
+    "video-limits.json",
+    "catalog.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/en.json",
+    "locale/zh.json",
+    "icon.svg",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "AI_INSTALL.md",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/emodaoren-commits/dsh-creation-center.git"
+  },
+  "homepage": "https://github.com/emodaoren-commits/dsh-creation-center",
+  "bugs": {
+    "url": "https://github.com/emodaoren-commits/dsh-creation-center/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "multimodal",
+    "model-selection"
+  ],
+  "author": "恶魔刀（Femo）"
+}

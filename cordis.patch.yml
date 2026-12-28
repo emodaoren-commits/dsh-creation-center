@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-creation-center
+      name: '@local/dsh-creation-center'
+      config: {}
