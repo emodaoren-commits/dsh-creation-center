@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Creation Center (Devil Blade)",
+    "description": "Under Settings → Creation Center (Devil Blade) → Providers, fetch a catalog or add a model manually with its own HTTPS endpoint, DSH credential and media type. Senjix outages show local tools, not a live quote. Custom and manual entries support selection and compatible read-only lookups, not generation or rerouting.",
+    "detail": "docs/DETAIL.md"
+  }
+}
