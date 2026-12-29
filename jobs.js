@@ -69,7 +69,7 @@ export function publicJob(job) {
     kind: job.kind,
     action: job.action,
     model: job.model,
-    provider: job.provider || 'senjix',
+    provider: job.provider || 'legacy-unbound',
     project: job.project || '',
     sessionId: job.sessionId || '',
     spec: clone(job.spec || {}),
@@ -280,7 +280,7 @@ export class TaskSupervisor {
       const now = this.now()
       const job = {
         id: draft.id || randomUUID(), kind: draft.kind, action: draft.action, model: draft.model,
-        provider: draft.provider || 'senjix', project: draft.project || '', sessionId: draft.sessionId || '',
+        provider: draft.provider || 'legacy-unbound', project: draft.project || '', sessionId: draft.sessionId || '',
         spec: clone(draft.spec || {}), phase: 'submitting', status: 'submitting',
         taskId: '', requestId: '', recordFile: '', files: [], error: null, billing: null,
         createdAt: now, updatedAt: now, nextCheckAt: now + this.baseDelayMs,
@@ -404,7 +404,7 @@ export class TaskSupervisor {
     await this.ready
     return this._enqueue(async () => {
       const taskId = typeof draft.taskId === 'string' ? draft.taskId : ''
-      const provider = draft.provider || 'senjix'
+      const provider = draft.provider || 'legacy-unbound'
       const existing = this.findTask(draft.kind, taskId, provider)
       if (existing) return existing
       const state = String(status?.status || '').toLowerCase()

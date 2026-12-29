@@ -1,45 +1,12 @@
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createHash } from 'node:crypto'
-import { API_VERIFICATION, adapterFor } from './providers.js'
+import { hostRows, hostSource, adapterFor } from './providers.js'
 import { annotationText, makePriceCard, packDiscoveryAnnotations } from './pricing.js'
 
-export const SENJIX = 'https://senjix.cloud'
-export const PRICE_URL = `${SENJIX}/api/pricing`
+export const PRICE_URL = hostSource
+
 const groups = { image: '图片生成', video: '视频生成', audio: '音频生成' }
-// 官方 API 核对登记处。只登记实际打开官方页面逐项核对过的 provider + kind + 完整型号 ID；
-// 目录可见、模型同名、同家族或猜出来的字段都不等于已核对。新增 API 前的强制步骤见
-// references/model-catalog.md；未登记的型号始终返回“未核对官网 API”。
-const verifiedDocs = (url, kind, ids) => ids.map(id => [
-  `senjix:${kind}:${id}`,
-  { provider: 'senjix', kind, id, source: url, checkedAt: '2026-12-26' },
-])
-const apiVerification = new Map([
-  ...API_VERIFICATION.map(entry => [`${entry.provider}:${entry.kind}:${entry.id}`, { ...entry }]),
-  ...verifiedDocs('https://senjix.cloud/docs/seedance-availability/', 'video', [
-    'seedance-2.0-per-call','seedance-2.0-per-call-3','seedance-2.0-fast-per-call-2','seedance-2.0-stable',
-    'seedance-2.0-fast-stable','seedance-2.5','seedance-2.5-per-call-3','seedance-2.5-per-second',
-    'seedance-2.5-flash-per-call-3','seedance-2.5-flash-per-second','seedance-2.5-stable','seedance-2.6',
-    'seedance-2.6-per-call','seedance-2.6-flash','seedance-2.6-flash-per-call','seedance-2.6-flash-per-call-3',
-    'seedance-2.0-special','seedance-2.5-flash-special','seedance-2.5-special',
-  ]),
-  ...verifiedDocs('https://senjix.cloud/docs/wan-video/', 'video', [
-    'wan3.0-per-call','wan3.0-video-official-key','wan3.0-video-flex','wan3.0-video-deal','wan3.0-video-N',
-  ]),
-  ...verifiedDocs('https://senjix.cloud/docs/happywan-video/', 'video', [
-    'happywan','happywan-stable-2','happywan-special-2','happywan-special','happywan-per-video-3',
-    'happywan-per-video-4','happywan-prime-per-video',
-  ]),
-  ...verifiedDocs('https://senjix.cloud/docs/pixverse-video/', 'video', ['pixverse-v7']),
-  ...verifiedDocs('https://senjix.cloud/docs/minimax-h-three/', 'video', ['MiniMax H3']),
-  ...verifiedDocs('https://senjix.cloud/docs/kling-video/', 'video', [
-    'kling-2.6','kling-3.0','kling-4.0-per-video','kling-4.0-flash','kling-4.0','kling-4.5',
-    'kling-4.5-preview-per-video','kling-4.5-preview-per-video-2',
-  ]),
-  ...verifiedDocs('https://senjix.cloud/docs/omni-video/', 'video', ['gemini-omni-1.2-flash']),
-  ...verifiedDocs('https://senjix.cloud/docs/magi-video/', 'video', ['MAGI-2-per-video-deal','MAGI-2-per-second-deal','MAGI-2-per-second']),
-  ...verifiedDocs('https://senjix.cloud/docs/muse-video/', 'video', ['muse-video','muse-video-per-second','muse-video-v2']),
-  ...verifiedDocs('https://senjix.cloud/docs/video-generation/', 'video', ['vidu-q4-slow','video-upscale-pro','flash-vsr']),
-])
+const apiVerification = new Map()
 
 export function apiVerificationOf(provider, kind, id) {
   return apiVerification.get(`${provider}:${kind}:${id}`) || null
@@ -148,7 +115,7 @@ export function modelsFrom(payload, official) {
     if (name.length > 1024) continue
     const priceText = official ? billingLabel(row.group_pricing[groups[kind]]?.billing_expr) : explicitPrice(row)
     seen.add(id)
-    const verificationSource = official ? apiVerificationOf('senjix', kind, id)?.source || '' : ''
+    const verificationSource = official ? apiVerificationOf('host-tools', kind, id)?.source || '' : ''
     const priceCard = priceText ? makePriceCard({ summary: priceText, kind: 'listed' }) : {}
     models.push({ id, name, kind, priceText, priceSource: official && priceText ? PRICE_URL : '', priceCard,
       description: annotationText(row.description),
@@ -185,48 +152,6 @@ async function readCatalog(url, key, signal) {
   } catch { throw new Error(signal.aborted ? 'timeout' : 'invalid_catalog') }
 }
 
-// A catalog request can use the installed tool schemas when pricing is down. A paid
-// operation may NEVER use this fallback or a cached catalog in place of a live quote.
-const publicReads = new WeakMap()
-export async function officialModels(config, signal, fresh = false) {
-  signal?.throwIfAborted()
-  if (!publicReads.has(config)) publicReads.set(config,{})
-  const state=publicReads.get(config)
-  if (state.failure?.retryAt > Date.now()) throw state.failure
-  if (!fresh && state.rows && state.expires > Date.now()) return state.rows
-  if (!state.pending || fresh) {
-    const timeout=AbortSignal.timeout(15000)
-    const abort=signal ? AbortSignal.any([signal,timeout]) : timeout
-    const request=readCatalog(PRICE_URL,'',abort).then(body=>modelsFrom(body,true)).then(rows=>{
-      state.rows=rows; state.expires=Date.now()+15000; state.failure=null
-      return rows
-    }).catch(err=>{
-      if (!signal?.aborted) {
-        if (!err.retryAt) err.retryAt=Date.now()+10000
-        state.failure=err; state.rows=null
-      }
-      throw err
-    })
-    if (fresh) return request
-    state.pending=request.finally(()=>{state.pending=null})
-  }
-  const rows=await state.pending
-  signal?.throwIfAborted()
-  return rows
-}
-
-function supportedModels(ctx) {
-  const byKind = new Map()
-  for (const kind of Object.keys(groups)) {
-    try {
-      const tool=ctx.tools.get(`senjix_${kind==='audio'?'music':kind}`)
-      const ids=tool?.parameters?.properties?.model?.enum
-      if (Array.isArray(ids)) byKind.set(kind,new Set(ids.filter(id=>typeof id==='string' && id.length)))
-    } catch { /* A missing tool only affects its own category. */ }
-  }
-  return byKind
-}
-
 export function fallbackInfo(rows) {
   const hit=/\nlocal:(HTTP \d{3}|network|timeout|invalid_catalog|empty_catalog):(\d+)$/.exec(rows?.[0]?.name || '')
   return hit ? {reason:hit[1],retryAt:Number(hit[2])} : null
@@ -261,7 +186,8 @@ export async function verifyManual(ctx,provider,id,signal) {
 }
 
 export async function discover(ctx, config, request, signal) {
-  const official = request.provider === 'senjix'
+  if(request.provider==='host-tools')return hostRows(ctx)
+  const official = false
   const provider = config.providers.get()[request.provider]
   if (provider?.manual || request.provider?.startsWith('provider-manual-')) {
     if (request.api!=='creation-manual-check' || request.baseURL!==provider?.apiURL || request.apiKey) throw Error('manual_endpoint')
@@ -285,20 +211,9 @@ export async function discover(ctx, config, request, signal) {
   }
   if (key && /[^\x21-\x7e]/.test(key)) throw new Error('invalid_key')
   let rows
-  const supported = official ? supportedModels(ctx) : new Map()
-  if (official) {
-    try { rows = await officialModels(config,signal) }
-    catch (err) {
-      signal?.throwIfAborted()
-      const reason=/^(HTTP \d{3}|timeout|network|invalid_catalog|empty_catalog)$/.test(err.message) ? err.message : 'invalid_catalog'
-      const fallback=[]
-      for (const [kind,ids] of supported) for(const id of ids) {
-        fallback.push({id,name:`${kind} · ${id}\nlocal:${reason}:${err.retryAt || 0}`})
-      }
-      if (!fallback.length) throw Error(reason)
-      return fallback
-    }
-  } else {
+  const supported = new Map()
+  {
+
     const deadline = AbortSignal.timeout(15000)
     const abort = signal ? AbortSignal.any([signal, deadline]) : deadline
     const body=await readCatalog(url,key,abort)

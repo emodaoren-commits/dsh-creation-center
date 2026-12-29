@@ -21,7 +21,7 @@ export function creationSpecOf(value,kind) {
 export function lastSpecKey(project,kind,provider,model) { return JSON.stringify([project,kind,provider,model]) }
 
 function imageDefaults(model) {
-  const size=model.startsWith('mj-')?'16:9':model==='seedream-5.5'?'auto':model.endsWith('-special')?'2K':'1024x1024'
+  const size='1024x1024'
   return {size,n:1}
 }
 export function isUpscaleModel(model) { return Boolean(videoLimits[model]?.upscale) }
@@ -39,15 +39,15 @@ function incompatible(kind,model,spec,args={}) {
   const errors={}
   const reject=(field,detail='不支持')=>{ if(Object.hasOwn(spec,field)) errors[field]=detail }
   if(kind==='image') {
-    const mj=model.startsWith('mj-'), gpt=model.startsWith('gpt-image-')
-    if(spec.n<1||spec.n>(gpt?4:1)) reject('n',gpt?'1–4':'仅 1 张')
-    if(!mj) for(const k of mjOnly) reject(k)
-    if(mj && !/^\d+:\d+$/.test(spec.size)) reject('size','需要宽高比，如 16:9')
-    if(gpt && /^\d+:\d+$/.test(spec.size)) reject('size','需要像素尺寸')
-    if(!(gpt?['low','medium','high']:mj?['0.25','0.5','1','2']:[]).includes(spec.quality)) reject('quality')
-    if(model!=='gemini-nano-banana-3') reject('background')
-    if(model!=='seedream-5.5') { reject('resolution'); reject('layer_decomposition') }
-    else if(!['1K','1.5K','2K'].includes(spec.resolution)) reject('resolution','1K / 1.5K / 2K')
+    if(spec.n<1||spec.n>1)reject('n','仅 1 张')
+
+
+
+
+
+
+
+
   } else if(kind==='video') {
     const limits=videoLimits[model]
     if(limits?.upscale) {
@@ -86,14 +86,14 @@ export function resolveSpec(config,project,kind,provider,model,options) {
   const inherited=creationSpecOf(previous?.spec,kind)
   const explicit={...options}
   const errors={}
-  if(kind==='image' && previous && previous.model!==model && model.startsWith('mj-') && /^\d+x\d+$/.test(inherited.size)) {
-    const [w,h]=inherited.size.split('x').map(Number)
-    const gcd=(a,b)=>b?gcd(b,a%b):a
-    if(w>0 && h>0 && Number.isSafeInteger(w) && Number.isSafeInteger(h)) {
-      const d=gcd(w,h)
-      inherited.size=`${w/d}:${h/d}`
-    }
-  }
+
+
+
+
+
+
+
+
   if(kind==='video') {
     if(Object.hasOwn(explicit,'seconds')) {
       if(Object.hasOwn(explicit,'duration') && explicit.seconds!==explicit.duration) errors.duration='seconds 与 duration 不一致'

@@ -3,13 +3,13 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createHash, randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
-import { discover, packDiscoveredRows, officialModels, fallbackInfo, PRICE_URL, SENJIX } from './catalog.js'
+import {discover, packDiscoveredRows, fallbackInfo, PRICE_URL} from './catalog.js'
 import { creationSpecOf, lastSpecKey, resolveSpec, isUpscaleModel } from './specs.js'
 import { TaskSupervisor, defaultJobLedgerPath, isTerminalPhase } from './jobs.js'
-import { adapterFor } from './providers.js'
+import { adapterFor, mediaTools as tools, hostSource } from './providers.js'
 
 const PACKAGE_ID = 'dsh-creation-center'
-const tools = { image: 'senjix_image', video: 'senjix_video', audio: 'senjix_music' }
+
 const actions = { image: ['quote','generate','edit'], video: ['quote','create','status','download'], audio: ['quote','generate','status','download'] }
 export const inject = ['tools', 'sessions', 'credentials', 'llm']
 
@@ -112,7 +112,7 @@ function projectKeyOf(ctx, exec) {
 function selectionOf(config, project, kind) {
   const raw = config.projects.get()[project]?.[kind] || ''
   const qualified = /^([a-z][a-z0-9-]*)::(.+)$/s.exec(raw)
-  return { raw, provider: raw ? (qualified?.[1] || 'senjix') : '', model: qualified?.[2] || raw }
+  return {raw,provider:raw?(qualified?.[1]||'legacy-unbound'):'',model:qualified?.[2]||raw}
 }
 export function guardDirectMediaCall(ctx, config, execution) {
   if (!config.enabled.get()) return undefined
@@ -181,12 +181,13 @@ const RUN_PROOF_FIELDS = [
 export function executionIdentity(config, providerId, kind, modelId) {
   const all = config.providers.get()
   const saved = Object.hasOwn(all, providerId) ? all[providerId] : undefined
-  if (!saved && providerId !== 'senjix') return null
-  const provider = saved || { apiURL: SENJIX, adapter: 'senjix', apiKeyRef: '' }
+  if(!saved)return null
+  const provider=saved
+
   return {
     provider: providerId, kind, model: modelId,
     apiURL: String(provider.apiURL || ''),
-    adapter: String(provider.adapter || (providerId === 'senjix' ? 'senjix' : '')),
+    adapter: String(provider.adapter || (providerId === 'host-tools' ? 'host-tools' : '')),
     apiKeyRef: String(provider.apiKeyRef || ''),
   }
 }
@@ -353,7 +354,7 @@ async function reconcileTerminalHistory(ctx, config, monitor) {
     let changed = false
     const history = (cur.history || []).map(record => {
       const job = terminal.find(entry => {
-        const provider = entry.provider || 'senjix'
+        const provider = entry.provider || 'legacy-unbound'
         return (record.id === entry.id || (entry.taskId && record.taskId === entry.taskId))
           && record.kind === entry.kind && (!record.provider || record.provider === provider)
       })
@@ -373,8 +374,9 @@ async function monitorTool(ctx, job, action, extra = {}, timeoutMs = 30000) {
   // ctx.agents through the real Cordis context throws, whereas ctx.get()
   // resolves an optional service without declaring a hard injection.
   const agent = ctx.get?.('agents')?.get?.(job.sessionId)
+  if(job.provider!=='host-tools' || job.apiIdentity?.apiURL!==hostSource)throw Error('旧任务未绑定当前工具，请在原环境检查。')
   const tool = ctx.tools.get(tools[job.kind], agent)
-  if (!tool) throw new Error(`未挂载 ${job.kind} 工具，无法巡检原任务。`)
+  if (!tool?.parameters?.properties?.model?.enum?.includes(job.model)) throw new Error(`未挂载 ${job.kind} 工具，无法巡检原任务。`)
   return tool.execute({ ...extra, model: job.model, action }, { signal: AbortSignal.timeout(timeoutMs) })
 }
 
@@ -384,7 +386,7 @@ function createTaskSupervisor(ctx, config) {
     filePath: jobLedgerPathOf(config),
     logger: ctx.logger,
     poll: async job => {
-      const adapter = configuredAdapter(config, job.provider || 'senjix')
+      const adapter = configuredAdapter(config, job.provider || 'legacy-unbound')
       if (adapter) {
         const signal = AbortSignal.timeout(60000)
         if (job.taskId) return adapter.status(ctx, config, job.provider, { model: job.model, taskId: job.taskId }, signal)
@@ -396,7 +398,7 @@ function createTaskSupervisor(ctx, config) {
       return monitorTool(ctx, job, 'lookup', { request_id: job.requestId })
     },
     download: async job => {
-      const adapter = configuredAdapter(config, job.provider || 'senjix')
+      const adapter = configuredAdapter(config, job.provider || 'legacy-unbound')
       if (adapter) {
         const result = await adapter.download(ctx, config, job.provider, {
           model: job.model, taskId: job.taskId, artifactDir: artifactDirOf(config),
@@ -407,7 +409,7 @@ function createTaskSupervisor(ctx, config) {
       return result?.files || []
     },
     reconcile: async job => {
-      const adapter = configuredAdapter(config, job.provider || 'senjix')
+      const adapter = configuredAdapter(config, job.provider || 'legacy-unbound')
       if (typeof adapter?.reconcile !== 'function') throw new Error('当前供应商没有只读对账能力，不能自动确认提交结果。')
       return adapter.reconcile(ctx, config, job.provider, {
         model: job.model, since: job.requestStartedAt || job.createdAt, excludeTaskIds: job.excludeTaskIds || [],
@@ -458,7 +460,7 @@ function createTaskSupervisor(ctx, config) {
 export function route(config, project, kind, requested, requestedProvider) {
   const selected = config.projects.get()[project]?.[kind] || ''
   const qualified = /^([a-z][a-z0-9-]*)::(.+)$/s.exec(selected)
-  const provider = qualified?.[1] || (selected ? 'senjix' : requestedProvider || 'senjix')
+  const provider=qualified?.[1]||(selected?'legacy-unbound':requestedProvider||'host-tools')
   const model = qualified?.[2] || selected || requested
   if (!model) return failure('model_required', '请选择模型，或在项目选择为空时提供确切模型 ID。')
   if ((requested && model !== requested) || (requestedProvider && provider !== requestedProvider)) {
@@ -466,14 +468,15 @@ export function route(config, project, kind, requested, requestedProvider) {
   }
   const all = config.providers.get()
   const data = Object.hasOwn(all,provider) ? all[provider] : undefined
-  if (!data && (provider !== 'senjix' || !Object.values(config.projects.get()).some(p=>p[kind]===model))) {
+  if(!data){
     return failure('unavailable','该服务商或模型未启用。请先在设置中拉取并勾选模型。',{provider,model})
   }
   const row = data?.models.find(m => m.kind === kind && m.id === model)
   if (data && (!data.enabled || !row?.enabled || row.missing)) return failure('unavailable', '服务商或模型已停用、未勾选或云端已下架。', {provider, model})
   if (data?.manual) return failure('catalog_only', '手动模型已配置，但未接入此接口的生成协议。未发起生成或转交其他服务商。', {provider,model,kind})
-  if (provider === 'senjix') {
-    if (row?.catalogOnly || (data && ![SENJIX, SENJIX + '/', SENJIX + '/v1'].includes(data.apiURL))) {
+  if(provider==='host-tools'){
+    if(row?.catalogOnly || data.apiURL!==hostSource || data.adapter!=='host-tools') {
+
       return failure('catalog_only', '这条连接仅支持查询模型目录，尚未接入生成协议。未转交其他服务商。', {provider, model})
     }
     return { provider, model, selected, row }
@@ -494,7 +497,8 @@ export async function runCreation(ctx, config, input, exec, batches, monitor) {
   const lookup = action === 'status' || action === 'download'
   if (!lookup && !config.enabled.get()) return failure('disabled', '创作中心已关闭。')
   const saved = lookup && config.history.get().findLast(h => h.kind === kind && h.taskId === task_id && h.project === project)
-  const savedProvider = saved?.provider || 'senjix'
+  const savedProvider=saved?.provider || 'legacy-unbound'
+  if(lookup && saved && savedProvider!=='host-tools')return failure('unbound','请在原环境核对旧任务，未转发。')
   if (lookup && (!task_id || !saved || (provider && provider !== savedProvider))) {
     return failure('task_unknown', '缺少本项目原任务凭证，请核对任务号，勿重新下单。')
   }
@@ -503,7 +507,8 @@ export async function runCreation(ctx, config, input, exec, batches, monitor) {
   const {model, selected, adapter} = choice
   const currentSelection = lookup ? selectionOf(config, project, kind) : null
   const taskMatchesCurrentSelection = !lookup || (currentSelection.provider === choice.provider && currentSelection.model === model)
-  const tool = adapter ? null : ctx.tools.get(tools[kind], exec.agent)
+  const tool = ctx.tools.get(tools[kind],exec.agent)
+  if(!tool?.parameters?.properties?.action?.enum?.includes(action) || !tool.parameters.properties.model?.enum?.includes(model))return failure('unavailable','宿主没有兼容的执行工具。')
   if (!adapter && (!tool || (!lookup && !tool.parameters?.properties?.model?.enum?.includes(model)))) return failure('unavailable', '服务商未挂载或未支持此模型。', {model})
   let args = lookup ? {} : { ...options }
   for (const field of ['kind','model','provider','action','confirm','prompt','task_id','artifact_key']) delete args[field]
@@ -526,7 +531,7 @@ export async function runCreation(ctx, config, input, exec, batches, monitor) {
   }
   if (!lookup && action!=='quote' && !(kind==='video' && isUpscaleModel(model)) && !(kind==='audio' ? args.mode==='custom'||args.description?.trim?.() : args.prompt?.trim?.())) return failure('content_required','请提供本次创作主题。',{spec:resolved.spec})
 
-  const priceKey = choice.provider === 'senjix' ? `${kind}:${model}` : `${choice.provider}:${kind}:${model}`
+  const priceKey = `${choice.provider}:${kind}:${model}`
   let quote, quoteSource = PRICE_URL
   if (!lookup) {
     if (adapter) {
@@ -540,9 +545,15 @@ export async function runCreation(ctx, config, input, exec, batches, monitor) {
       }
     } else {
       try {
-        quote = (await officialModels(config,exec.signal,true)).find(m => m.id === model && m.kind === kind)?.priceText
+        if(!tool.parameters.properties.action.enum.includes('quote'))throw Error('no quote')
+        const r=await tool.execute({...args, model,action:'quote',confirm:false},exec)
+        if(typeof r?.pricing_details==='string' && r.pricing_details.trim())quote=r.pricing_details.trim()
       } catch { exec.signal.throwIfAborted() }
     }
+
+
+
+
     if (!quote) return failure('quote_unavailable', '没有可核实的实时费用，未发起付费请求。', {model})
   }
   const runBackend = async () => {
@@ -568,10 +579,10 @@ export async function runCreation(ctx, config, input, exec, batches, monitor) {
       if(input.batch_id && !batchValid) return failure('confirmation_required','该批次已结束或计费参数已变化，请重新确认。',{model,price:quote,spec:resolved.spec})
       const count=input.batch_count??1
       if(!Number.isSafeInteger(count)||count<1||(input.batch_id && count!==1)) return failure('invalid_batch','仅首单可提供明确批准的总调用次数。')
-      const stored = config.approvals.get()?.[key]
-      const storedValid = !input.batch_id && !input.batch_count
-        && stored?.kind === kind && stored.action === action && stored.model === model && stored.priceText === quote
-      const valid = Boolean(batchValid || storedValid)
+      const valid=Boolean(batchValid)
+
+
+
       if (!valid && (confirm !== true || last?.text !== quote || last.source !== quoteSource)) {
         return failure('confirmation_required', '请先按本次模型、规格和费用报价并获明确授权。', {model, price: quote,spec:resolved.spec,inherited:resolved.inherited})
       }
@@ -748,8 +759,8 @@ export function apply(ctx, config) {
   const output = {schema:{type:'object', additionalProperties:true}, render:(_args, value) => [{type:'text', text:JSON.stringify(value)}]}
   ctx.tools.register(defineTool({
     name:'creation_models', host:'independent',
-    description:'List configured creation providers, saved manual models, or cloud models with sourced rates. installed-tools means the live catalog was unavailable; never treat it as a quote. Read only; no generation.',
-    parameters:{provider:{type:'string', description:'Exact saved provider id, or senjix. Omit to list configured connections.'}},
+    description:'List configured creation providers, saved manual models, or cloud models with sourced rates. installed-tools lists local tool metadata; never treat it as a quote. Read only; no generation.',
+    parameters:{provider:{type:'string', description:'Exact saved connection id, or host-tools. Omit to list configured connections.'}},
     output,
     async execute({provider}, exec) {
       await monitor.ready.catch(() => {})
@@ -760,18 +771,18 @@ export function apply(ctx, config) {
       const configured = config.providers.get()
       if (!provider) {
         const projectKey = projectKeyOf(ctx, exec)
-        const legacy = [...new Set(Object.values(config.projects.get()).flatMap(p=>Object.keys(tools).map(k=>p[k])).filter(id=>id && !id.includes('::')))]
-        const fallback = {displayName:'深极云算', enabled:true, models:legacy.map(id=>({id,enabled:true}))}
-        return {currentProject:{projectKey,selected:config.projects.get()[projectKey] || {}},providers:Object.entries({senjix:fallback,...configured}).map(([id,item])=>({id,name:item.displayName,enabled:item.enabled,...(item.manual?{source:'manual',kind:item.models[0]?.kind || '',catalogOnly:true}:{}),
-          models:item.enabled ? item.models.filter(m=>m.enabled && !m.missing && !m.catalogOnly && (item===fallback || Object.hasOwn(tools,m.kind))).map(m=>m.id) : []})),backgroundTasks:monitor.summary()}
+        return {currentProject:{projectKey,selected:config.projects.get()[projectKey]||{}},providers:Object.entries(configured).map(([id,item])=>({id,name:item.displayName,enabled:item.enabled,catalogOnly:id!=='host-tools',
+
+
+          models:item.enabled?item.models.filter(m=>m.enabled&&!m.missing).map(m=>m.id):[]})),backgroundTasks:monitor.summary()}
       }
-      if (provider !== 'senjix' && !Object.hasOwn(configured,provider)) return failure('unavailable','未配置此服务商。')
+      if (provider !== 'host-tools' && !Object.hasOwn(configured,provider)) return failure('unavailable','未配置此服务商。')
       if (configured[provider]?.manual) {
         const models=configured[provider].models.map(m=>({id:m.id,kind:m.kind,name:m.name,enabled:m.enabled,catalogOnly:true}))
         return {provider,source:'manual',count:models.length,models}
       }
       const models = await discover(ctx, config, {provider, baseURL:configured[provider]?.apiURL}, exec.signal)
-      const local=provider==='senjix' && fallbackInfo(models)
+      const local=provider==='host-tools' ? {} : null
       return {provider, count:models.length, source:local?'installed-tools':'cloud',...(local || {}),
         models:models.slice(0,150).map(m=>local ? {...m,name:m.name.split('\n')[0]} : m)}
     },

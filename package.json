@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-creation-center",
-  "version": "1.12.2",
+  "version": "1.12.3",
   "private": true,
   "type": "module",
-  "description": "按项目选择图片、视频和音频模型，查看价格、规格与生成进度。DSH 创作中心（恶魔刀）。",
+  "description": "按项目管理图片、视频和音频模型，在聊天框切换选择，查看任务记录。",
   "engines": {
     "dsh": "^0.3.0-rc.4"
   },
@@ -22,7 +22,6 @@
     "index.js",
     "providers.js",
     "pricing.js",
-    "maiyi-video-models.js",
     "jobs.js",
     "specs.js",
     "video-limits.json",

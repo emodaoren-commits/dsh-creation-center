@@ -1,18 +1,15 @@
-// Pure draft operations. IDs from the original single-provider version belong to Senjix.
+// Project-scoped models. Host tools are configured independently.
 function creationCatalog() {
   const kinds = ['image', 'video', 'audio']
-  const official = 'https://senjix.cloud'
-  const pricing = `${official}/api/pricing`
-  const builtIn = {displayName: '深极云算', apiURL: official, apiKeyRef: '', enabled: true, adapter: 'senjix', models: []}
+  const official = 'dsh://media-tools'
+  const pricing = official
+  const builtIn = {displayName:'DSH · 宿主工具',apiURL:official,apiKeyRef:'',enabled:true,adapter:'host-tools',models:[]}
+
+
   const proofFields = ['runVerifiedAt','runVerifiedEvidence','runVerifiedProvider','runVerifiedKind','runVerifiedModel','runVerifiedAPIURL','runVerifiedAdapter','runVerifiedKeyRef']
-  const names = new Map([
-    ['gpt-image-2','GPT Image 2'], ['gpt-image-2.6','GPT Image 2.6'], ['mj-v8.2','Midjourney V8.2'],
-    ['gemini-nano-banana-3','Gemini Nano Banana 3'], ['doubao-seedream-5-0-pro','Doubao Seedream 5.0 Pro'],
-    ['seedream-5.5','Seedream 5.5'], ['seedance-2.6','Seedance 2.6'], ['seedance-2.6-flash','Seedance 2.6 Flash'],
-    ['seedance-2.5','Seedance 2.5'], ['wan3.0-per-call','Wan 3.0 Per Call'], ['kling-4.5','Kling 4.5'],
-    ['pixverse-v7','PixVerse V7'], ['gemini-omni-1.2-flash','Gemini Omni 1.2 Flash'], ['suno-v6-music','Suno v6 Music'],
-  ])
-  const ref = (provider, id) => provider === 'senjix' ? id : `${provider}::${id}`
+  const names = new Map()
+
+  const ref = (provider, id) => `${provider}::${id}`
   function manualURL(raw) {
     const input=String(raw || '').trim()
     let url
@@ -40,20 +37,14 @@ function creationCatalog() {
   function providers(value) {
     const saved = value.providers || {}
     const defaults = {...builtIn, models: []}
-    if (!saved.senjix) {
-      for (const p of Object.values(value.projects || {})) for (const kind of kinds) {
-        const id = p[kind]
-        if (!id || id.includes('::') || defaults.models.some(m => m.id === id)) continue
-        defaults.models.push({id, kind, name:names.get(id) || id, enabled:true})
-      }
-    }
-    return Object.entries({senjix:defaults, ...saved}).map(([id, p]) => {
-      const adapter = p.adapter || (id === 'senjix' ? 'senjix' : '')
-      const generationCapable = id === 'senjix' || Boolean(adapter)
+  return Object.entries({'host-tools':defaults,...saved}).map(([id,p])=>{
+      const adapter=p.adapter || (id==='host-tools'?'host-tools':'')
+      const generationCapable=id==='host-tools' && p.apiURL===official
+
       return {...p, id, adapter, models:(p.models || []).map(m => {
-      const priceKey = id === 'senjix' ? `${m.kind}:${m.id}` : `${id}:${m.kind}:${m.id}`
+      const priceKey = `${id}:${m.kind}:${m.id}`
       const latest = value.prices?.[priceKey]
-      const name = id === 'senjix' && (!m.name || m.name === m.id) ? names.get(m.id) || m.id : m.name || m.id
+      const name = id === 'host-tools' && (!m.name || m.name === m.id) ? names.get(m.id) || m.id : m.name || m.id
       let priceText = typeof m.priceText === 'string' ? m.priceText.trim() : ''
       let priceSource = priceText && typeof m.priceSource === 'string' ? m.priceSource.trim() : ''
       let updatedAt = Number.isFinite(m.updatedAt) ? m.updatedAt : 0
@@ -142,11 +133,10 @@ function creationCatalog() {
   function label(m) {
     const text=m.priceText?.replace(/^(?:图片生成|视频生成|音频生成)[：:]\s*(?:(?:image|request|base)[：:]\s*)?/,'')
     const price = !m.missing && m.priceSource && text && !text.includes('动态计价') ? ` [${text}]` : ''
-    return `${m.name || m.id}${price}`
+    return `${m.name || m.id}${price}${m.catalogOnly ? " · 仅选择 / Select only" : ""}`
   }
-  // Only generation-capable rows may enter project choices. Catalog-only rows are
-  // useful for discovery, but selecting them guarantees a later Host rejection.
-  const available = (p, m) => p.enabled !== false && m.enabled === true && !m.missing && !m.catalogOnly && kinds.includes(m.kind)
+  // Selection is distinct from permission to generate.
+  const available = (p, m) => p.enabled !== false && m.enabled === true && !m.missing && kinds.includes(m.kind)
   function options(list, kind) {
     return list.flatMap(p => p.models.filter(m => m.kind === kind && available(p,m)).map(m => ({...m, manual:!!p.manual, provider:p.displayName || p.id, providerId:p.id, value:ref(p.id, m.id)})))
   }
@@ -157,7 +147,7 @@ function creationCatalog() {
     return `DSH_CC_${id.toUpperCase().replaceAll('-','_')}_${hex(new Uint8Array(hash,0,16))}_${hex(crypto.getRandomValues(new Uint8Array(16)))}`
   }
   function sourceOf(p) {
-    if (p.id === 'senjix') return pricing
+    if (p.id === 'host-tools') return pricing
     try { return p.manual ? manualURL(p.apiURL) : endpoint(p.apiURL) } catch { return '' }
   }
   function filter(models, kind, query) {
@@ -206,7 +196,7 @@ function creationCatalog() {
     if (!source) throw Error('badURL')
     const apiKey = inputKey.trim()
     if (apiKey && (/[^\x21-\x7e]/.test(apiKey) || source.includes(apiKey))) throw Error('keyError')
-    const request = draft.id === 'senjix' ? {provider:'senjix'} :
+    const request = draft.id === 'host-tools' ? {provider:'host-tools'} :
       {provider:draft.id, baseURL:draft.apiURL.trim(), ...(apiKey ? {apiKey} : {})}
     let answer
     try { answer=await ops.fetch(request) } catch(e) { throw discoveryError(e) }
@@ -215,7 +205,7 @@ function creationCatalog() {
     if (!answer.value.length) throw Error('empty')
     const now = Date.now()
     const previous = draft.source === source ? draft.models : []
-    const local = draft.id==='senjix' ? localInfo(answer.value) : null
+    const local = draft.id==='host-tools' ? localInfo(answer.value) : null
     if (local) return {...draft,models:mergeLocal(answer.value,previous,now),local,source,needsFetch:false}
     const models = merge(answer.value, previous, source, now)
     return {...draft, models, source, syncedAt:now, needsFetch:false,local:null}
@@ -298,7 +288,7 @@ function creationCatalog() {
   async function commitDraft(ops, form, initial, draft, key, favorites) {
     const {id} = draft
     if (draft.manual || id.startsWith('provider-manual-')) throw Error('manualEndpoint')
-    const officialRow = id === 'senjix'
+    const officialRow = id === 'host-tools'
     const source = sourceOf(draft)
     const displayName = draft.displayName.trim()
     const secret = key.trim()
@@ -309,7 +299,7 @@ function creationCatalog() {
     const snapshot = form.getSnapshot()
     if (!snapshot.writable || snapshot.status !== 'ready') throw Error('readonly')
     if (JSON.stringify(snapshot.value.providers?.[id]) !== JSON.stringify(initial.providers?.[id])) throw Error('conflict')
-    if (initial.providers?.[id] == null && id === 'senjix' && JSON.stringify(initial.projects) !== JSON.stringify(snapshot.value.projects)) throw Error('conflict')
+    if (initial.providers?.[id] == null && id === 'host-tools' && JSON.stringify(initial.projects) !== JSON.stringify(snapshot.value.projects)) throw Error('conflict')
     const existing = snapshot.value.providers?.[id]
     const same = existing && sourceOf({...existing,id}) === source
     // Never trust proof fields carried by an incoming draft. Start clean, then
@@ -319,7 +309,7 @@ function creationCatalog() {
       for (const field of proofFields) delete clean[field]
       return clean
     })
-    const record = {displayName, enabled:draft.enabled !== false, adapter:draft.adapter || existing?.adapter || (officialRow ? 'senjix' : ''), apiURL:officialRow ? official : draft.apiURL.trim(),
+    const record = {displayName, enabled:draft.enabled !== false, adapter:draft.adapter || existing?.adapter || (officialRow ? 'host-tools' : ''), apiURL:officialRow ? official : draft.apiURL.trim(),
       syncedAt:draft.syncedAt || 0, apiKeyRef:same ? existing.apiKeyRef || '' : '', keyURL:same ? existing.keyURL || '' : '',
       models:cleanModels}
     const opsList = [{op:'set',path:['providers',id],value:record}]
@@ -341,7 +331,7 @@ function creationCatalog() {
       record.keyURL = source
     }
     if (existing && existing.apiURL === record.apiURL && (existing.apiKeyRef || '') === (record.apiKeyRef || '')
-      && (existing.adapter || (officialRow ? 'senjix' : '')) === record.adapter) {
+      && (existing.adapter || (officialRow ? 'host-tools' : '')) === record.adapter) {
       record.models = record.models.map(m => {
         const before = existing.models?.find(old => old.kind === m.kind && old.id === m.id)
         const bound = before && Number.isFinite(before.runVerifiedAt) && before.runVerifiedAt > 0
@@ -371,7 +361,7 @@ function creationCatalog() {
       !m.missing && !m.manual && !(m.priceText && m.priceSource) ? {...m,priceState:'loading'} : m)})) : list
     // `{time,index}` is the original single-provider shape. Current callers pass
     // one independently attributable seat per provider id.
-    const seats = live.providers && !Array.isArray(live.providers) ? live.providers : {senjix: live}
+    const seats = live.providers && !Array.isArray(live.providers) ? live.providers : {'host-tools':live}
     return list.map(p=>{
       const seat=seats[p.id]
       if (!seat || seat.error || !Number.isFinite(seat.time) || !(seat.index instanceof Map)) return p
@@ -424,14 +414,14 @@ if (typeof window !== 'undefined') window.__ModuleLoader__.load({
     const {createElement:h, useState, useRef, useEffect, useSyncExternalStore} = React
     const catalog = creationCatalog()
     const NS = 'dsh-creation-center'
-    const refs = {image:'SENJIX_IMAGE_API_KEY', video:'SENJIX_VIDEO_API_KEY', audio:'SENJIX_MUSIC_API_KEY'}
+    const refs = {}
     const copy = {
       title:['创作中心（恶魔刀）','Creation Center (Devil Blade)'], short:['创作中心','Create'], master:['总开关','Master switch'],
       enabled:['已启用','Enabled'], disabled:['已停用','Disabled'],
       providers:['服务商','Providers'], add:['添加服务商','Add provider'], edit:['编辑','Edit'], remove:['移除','Remove'],
       confirmRemove:['确认移除此连接？项目原选择将标为不可用。','Remove connection? Existing selections will be unavailable.'],
       name:['服务商名称','Provider name'], url:['API 地址','API base URL'], secret:['API Key','API key'],
-      shared:['沿用深极云算分项凭据','Shared Senjix credentials'], replace:['更新共用密钥','Update shared keys'],
+      shared:['宿主凭据','Host credentials'], replace:['更新凭据','Update credentials'],
       keySaved:['已保存 · 留空保持不变','Saved · leave blank to keep'], keyBlank:['未填写','Not set'],
       keyOptional:['仅在接口要求时填写','Optional for public endpoints'], newKey:['地址已变更，原密钥不会发送','Endpoint changed; saved key will not be sent'],
       save:['保存','Save'], cancel:['取消','Cancel'], saved:['已保存','Saved'], saving:['保存中…','Saving…'],
@@ -454,7 +444,7 @@ if (typeof window !== 'undefined') window.__ModuleLoader__.load({
       notes:['特性备注','Notes'], status:['服务商启用状态','Provider enabled'], total:['共','Total'],
       providerGuide:['从服务商拉取模型，或手动添加单个模型。保存后在聊天框选择项目默认模型。','Fetch models from a provider or add one manually. Choose project defaults in chat after saving.'],
       customHint:['兼容 HTTPS /models。仅同步目录和费用，尚不支持该连接的生成请求。','HTTPS /models discovery only. Generation is not connected for this route.'],
-      publicHint:['公开目录无需密钥。生成沿用下方分项凭据；其他 API 地址请另添加服务商。','The public catalog needs no key. Generation uses the shared keys below. Add a provider for another URL.'],
+      publicHint:['只读取宿主已挂载的兼容工具，不会自动安装工具。','Only compatible installed host tools are listed.'],
       keyChanged:['API 地址已变更，请为此地址重新填写密钥（公开目录可留空）。','Endpoint changed. Enter the key for this address, or leave it blank for a public catalog.'],
       resetHint:['当前连接使用旧版凭据，请重新填写一次以绑定地址。','Re-enter the legacy key once to bind it to this address.'],
       keyUpdate:['单独更新此项','Update this key'], keyDone:['已更新共用凭据','Shared key updated'],
@@ -463,7 +453,7 @@ if (typeof window !== 'undefined') window.__ModuleLoader__.load({
       samples:['已拉取','Fetched'], source:['费用来源','Rate source'], notSynced:['尚未同步','Not synced'],
       retry:['重试','Retry'], method:['连接方式','Connection'], pick:['项目模型','Project models'],
       noAccess:['无法读取设置，请重新打开本页。','Settings unavailable. Reopen this page.'],
-      legacy:['旧地址与深极官方接口不符。请另建自定义服务商，勿将此连接当作深极使用。','This saved endpoint is not Senjix. Create a separate custom connection.'],
+      legacy:['地址与宿主工具不匹配，请检查配置。','Check the saved tool address.'],
       onlyHint:['仅目录：可保存供参考，不能提交生成。','Catalog only: save for reference, not for generation.'],
       lastKnown:['更新失败，显示上次保存的目录。','Could not refresh; showing the saved catalog.'],
       unnamed:['未命名服务商 · 待配置','Unnamed provider · needs setup'],
@@ -490,7 +480,7 @@ if (typeof window !== 'undefined') window.__ModuleLoader__.load({
       needKey:['请填写此模型的专用 API Key。更换地址、类型或模型 ID 后须重新填写。','Enter a dedicated API key. A change to URL, type or ID requires a new key.'],
       manualEndpoint:['手动模型不依赖云端目录。','Manual models do not require discovery.'],
       manualHint:['独立保存，不要求支持 /models。请粘贴服务商提供的地址，密钥只填在专用栏。','Saved separately, without /models. Paste the provider URL; use the dedicated field for the key.'],
-      manualLimit:['可按类型在项目中选择。未适配的接口仅保存配置，不会转发给深极。','Selectable by type. Unintegrated endpoints are configuration only and never forwarded to Senjix.'],
+      manualLimit:['手动条目只用于项目选择，不转发生成请求。','Manual entries are for selection only.'],
       manualRebind:['地址、类型或 ID 已更改，请重新填写密钥。','Endpoint, type or ID changed. Enter a new key.'],
       manualWarning:['此项独立保存，不会提交当前服务商的编辑草稿。','Saving this model does not submit the provider draft.'],
       manualRemove:['移除这条手动模型配置？已选择该模型的项目会保留不可用提示。','Remove this manual model? Existing project selections will remain unavailable.'],
@@ -620,26 +610,6 @@ if (typeof window !== 'undefined') window.__ModuleLoader__.load({
     }
     const tag = text => h('span',{className:'cc-tag'},text)
     const chosen = p => p.models.filter(m=>m.enabled && !m.missing && catalog.kinds.includes(m.kind)).length
-    function SharedKey({t,kind,info,operations,disabled,updated}) {
-      const [key,setKey]=useState('')
-      const [pending,setPending]=useState(false)
-      const [notice,setNotice]=useState('')
-      async function change() {
-        if (!key.trim() || /[^\x21-\x7e]/.test(key.trim())) return setNotice(t('keyError'))
-        setPending(true)
-        try {
-          if (!(await operations.store(refs[kind],key.trim())).ok) throw Error()
-          setKey(''); setNotice(t('keyDone')); updated()
-        } catch { setNotice(t('keyError')) } finally { setPending(false) }
-      }
-      return h('div',{className:'cc-editline'},t(kind),
-        h('input',{className:'cc-field',type:'password',autoComplete:'new-password','aria-label':`${t(kind)} API Key`,
-          value:key,placeholder:info?.configured ? t('keySaved') : info ? t('keyBlank') : t('unknownKey'),
-          disabled:disabled || pending || !info?.writable,onChange:e=>{setKey(e.target.value); setNotice('')}}),
-        button(t('keyUpdate'),change,disabled || pending || !info?.writable || !key.trim()),
-        notice && h('span',{role:'status'},notice))
-    }
-
     function ManualEditor({initial,provider,t,operations,form,finish,readOnly,nested=false}) {
       const [draft,setDraft]=useState(()=>catalog.editDraft(provider))
       const [secret,setSecret]=useState('')
@@ -739,7 +709,7 @@ if (typeof window !== 'undefined') window.__ModuleLoader__.load({
       const [manualNotice,setManualNotice]=useState('')
       const inFlight=useRef(false)
       const [confirming,setConfirming]=useState(false)
-      const native=provider.id==='senjix'
+      const native=provider.id==='host-tools'
       const busy=stage!==''
       const locked=busy || readOnly || !!manual
       const source=catalog.sourceOf(draft)
@@ -807,8 +777,8 @@ if (typeof window !== 'undefined') window.__ModuleLoader__.load({
           h('label',null,small(t('name')),h('input',{className:'cc-field',autoFocus:!native,maxLength:100,disabled:locked,value:draft.displayName,onChange:e=>patch({displayName:e.target.value})})),
           h('label',null,small(t('url')),h('input',{className:'cc-field',type:'url',spellCheck:false,readOnly:native,disabled:locked,value:native?catalog.official:draft.apiURL,
             placeholder:'https://api.example.com/v1',onChange:e=>{setSecret('');setFailure('');patch({apiURL:e.target.value,needsFetch:true})}}))),
-        native ? h(React.Fragment,null,small(t('publicHint')),
-          h('details',null,h('summary',null,t('shared')),catalog.kinds.map(k=>h(SharedKey,{key:k,kind:k,info:info[refs[k]],t,operations,disabled:locked,updated:()=>recheck(x=>x+1)})))) :
+          native ? small(t('publicHint')) :
+
           h(React.Fragment,null,h('label',null,small(t('secret')),h('input',{type:'password',className:'cc-field',disabled:locked,value:secret,autoComplete:'new-password',
             placeholder:!changedAddress && info[provider.apiKeyRef]?.configured ? t('keySaved') : t('keyOptional'),
             onChange:e=>{setSecret(e.target.value);patch({needsFetch:true})}})),
@@ -847,7 +817,7 @@ if (typeof window !== 'undefined') window.__ModuleLoader__.load({
       const [stale,setStale]=useState(false)
       const list=catalog.providers(value)
       const read=active
-        ? [...new Set(list.filter(p=>p.enabled!==false && !p.manual && p.models.length>0).map(p=>p.id))].sort().join(',')
+        ? [...new Set(list.filter(p=>p.enabled!==false && p.id==='host-tools' && p.models.length>0).map(p=>p.id))].sort().join(',')
         : ''
       useEffect(()=>{
         if (!read) {setLive(null);setStale(false);return}
@@ -888,7 +858,7 @@ if (typeof window !== 'undefined') window.__ModuleLoader__.load({
         h('div',{className:'cc-stack'},h('h2',null,t('providers')),
           cards.map(p=>{
             const open=editor?.provider.id===p.id
-            const native=p.id==='senjix'
+            const native=p.id==='host-tools'
             return h('section',{className:'cc-card',key:p.id,'data-open':open},
               h('div',{className:'cc-row'},
                 h('div',{className:'cc-grow'},h('div',{className:'cc-flex'},h('span',{className:'cc-title'},p.manual ? p.models[0]?.name || p.models[0]?.id || t('addModel') : p.displayName || t(open && !value.providers?.[p.id]?'add':'unnamed')),tag(t(p.manual?'manual':native?'native':'custom'))),
